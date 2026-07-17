@@ -1,0 +1,593 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Flappy Kiro</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            background-color: #1a1a2e;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            font-family: 'Courier New', monospace;
+            overflow: hidden;
+        }
+
+        #gameContainer {
+            position: relative;
+            border: 4px solid #4a4a8a;
+            box-shadow: 0 0 20px rgba(100, 100, 200, 0.5), inset 0 0 20px rgba(0, 0, 0, 0.3);
+            image-rendering: pixelated;
+        }
+
+        canvas {
+            display: block;
+            image-rendering: pixelated;
+            image-rendering: crisp-edges;
+        }
+
+        #scoreDisplay {
+            position: absolute;
+            top: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: #fff;
+            font-size: 48px;
+            font-weight: bold;
+            text-shadow: 3px 3px 0px #000, -1px -1px 0px #000, 1px -1px 0px #000, -1px 1px 0px #000;
+            z-index: 10;
+            pointer-events: none;
+        }
+    </style>
+</head>
+<body>
+    <div id="gameContainer">
+        <div id="scoreDisplay">0</div>
+        <canvas id="gameCanvas"></canvas>
+    </div>
+
+    <script>
+        // ===== GAME CONFIGURATION =====
+        const CONFIG = {
+            WIDTH: 400,
+            HEIGHT: 600,
+            GRAVITY: 0.45,
+            JUMP_FORCE: -7.5,
+            PIPE_SPEED: 2.5,
+            PIPE_GAP: 150,
+            PIPE_WIDTH: 60,
+            PIPE_SPACING: 220,
+            GHOST_SIZE: 30,
+            GHOST_X: 80,
+            GROUND_HEIGHT: 80,
+        };
+
+        // ===== CANVAS SETUP =====
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        canvas.width = CONFIG.WIDTH;
+        canvas.height = CONFIG.HEIGHT;
+
+        const scoreDisplay = document.getElementById('scoreDisplay');
+
+        // ===== GAME STATE =====
+        let ghost = {
+            x: CONFIG.GHOST_X,
+            y: CONFIG.HEIGHT / 2,
+            velocity: 0,
+            rotation: 0,
+            frame: 0,
+            frameTimer: 0,
+        };
+
+        let pipes = [];
+        let score = 0;
+        let highScore = parseInt(localStorage.getItem('flappyKiroHighScore')) || 0;
+        let gameState = 'start'; // start, playing, gameover
+        let pipeTimer = 0;
+        let particles = [];
+        let stars = [];
+        let groundOffset = 0;
+
+        // ===== COLORS (Retro Palette) =====
+        const COLORS = {
+            sky: '#0f0f23',
+            skyGradient1: '#1a1a3e',
+            skyGradient2: '#0f0f23',
+            pipe: '#2d8a4e',
+            pipeDark: '#1f6b3a',
+            pipeLight: '#45b068',
+            pipeHighlight: '#6fd88a',
+            pipeCap: '#3da85e',
+            ground: '#5c3d2e',
+            groundDark: '#3d2a1f',
+            groundGrass: '#4caf50',
+            groundGrassLight: '#66cc6a',
+            ghost: '#e8e8ff',
+            ghostDark: '#b8b8dd',
+            ghostEye: '#2a2a4a',
+            ghostBlush: '#ffaacc',
+            star: '#ffffff',
+        };
+
+        // ===== INITIALIZE STARS =====
+        function initStars() {
+            stars = [];
+            for (let i = 0; i < 50; i++) {
+                stars.push({
+                    x: Math.random() * CONFIG.WIDTH,
+                    y: Math.random() * (CONFIG.HEIGHT - CONFIG.GROUND_HEIGHT),
+                    size: Math.random() * 2 + 0.5,
+                    twinkle: Math.random() * Math.PI * 2,
+                    speed: Math.random() * 0.02 + 0.01,
+                });
+            }
+        }
+
+        // ===== DRAWING FUNCTIONS =====
+
+        function drawBackground() {
+            // Night sky gradient
+            const gradient = ctx.createLinearGradient(0, 0, 0, CONFIG.HEIGHT - CONFIG.GROUND_HEIGHT);
+            gradient.addColorStop(0, COLORS.skyGradient2);
+            gradient.addColorStop(1, COLORS.skyGradient1);
+            ctx.fillStyle = gradient;
+            ctx.fillRect(0, 0, CONFIG.WIDTH, CONFIG.HEIGHT - CONFIG.GROUND_HEIGHT);
+
+            // Stars
+            stars.forEach(star => {
+                star.twinkle += star.speed;
+                const alpha = 0.3 + Math.sin(star.twinkle) * 0.3 + 0.3;
+                ctx.fillStyle = `rgba(255, 255, 255, ${alpha})`;
+                ctx.fillRect(Math.floor(star.x), Math.floor(star.y), Math.ceil(star.size), Math.ceil(star.size));
+            });
+        }
+
+        function drawGround() {
+            const groundY = CONFIG.HEIGHT - CONFIG.GROUND_HEIGHT;
+
+            // Grass top
+            ctx.fillStyle = COLORS.groundGrass;
+            ctx.fillRect(0, groundY, CONFIG.WIDTH, 12);
+            
+            // Grass detail pixels
+            ctx.fillStyle = COLORS.groundGrassLight;
+            for (let x = (Math.floor(groundOffset) % 16); x < CONFIG.WIDTH; x += 16) {
+                ctx.fillRect(x, groundY, 4, 4);
+                ctx.fillRect(x + 8, groundY + 4, 4, 4);
+            }
+
+            // Dirt
+            ctx.fillStyle = COLORS.ground;
+            ctx.fillRect(0, groundY + 12, CONFIG.WIDTH, CONFIG.GROUND_HEIGHT - 12);
+
+            // Dirt detail
+            ctx.fillStyle = COLORS.groundDark;
+            for (let x = (Math.floor(groundOffset) % 24); x < CONFIG.WIDTH; x += 24) {
+                ctx.fillRect(x, groundY + 20, 8, 4);
+                ctx.fillRect(x + 12, groundY + 36, 6, 4);
+                ctx.fillRect(x + 4, groundY + 52, 10, 4);
+            }
+        }
+
+        function drawPipe(pipe) {
+            const capHeight = 20;
+            const capOverhang = 6;
+
+            // Top pipe body
+            ctx.fillStyle = COLORS.pipe;
+            ctx.fillRect(pipe.x, 0, CONFIG.PIPE_WIDTH, pipe.topHeight);
+
+            // Top pipe shading
+            ctx.fillStyle = COLORS.pipeDark;
+            ctx.fillRect(pipe.x, 0, 6, pipe.topHeight);
+            ctx.fillStyle = COLORS.pipeLight;
+            ctx.fillRect(pipe.x + CONFIG.PIPE_WIDTH - 8, 0, 4, pipe.topHeight);
+            
+            // Top pipe highlight
+            ctx.fillStyle = COLORS.pipeHighlight;
+            ctx.fillRect(pipe.x + 10, 0, 3, pipe.topHeight);
+
+            // Top pipe cap
+            ctx.fillStyle = COLORS.pipeCap;
+            ctx.fillRect(pipe.x - capOverhang, pipe.topHeight - capHeight, CONFIG.PIPE_WIDTH + capOverhang * 2, capHeight);
+            ctx.fillStyle = COLORS.pipeLight;
+            ctx.fillRect(pipe.x - capOverhang, pipe.topHeight - capHeight, CONFIG.PIPE_WIDTH + capOverhang * 2, 4);
+            ctx.fillStyle = COLORS.pipeDark;
+            ctx.fillRect(pipe.x - capOverhang, pipe.topHeight - 4, CONFIG.PIPE_WIDTH + capOverhang * 2, 4);
+
+            // Bottom pipe body
+            const bottomY = pipe.topHeight + CONFIG.PIPE_GAP;
+            const bottomHeight = CONFIG.HEIGHT - CONFIG.GROUND_HEIGHT - bottomY;
+            ctx.fillStyle = COLORS.pipe;
+            ctx.fillRect(pipe.x, bottomY, CONFIG.PIPE_WIDTH, bottomHeight);
+
+            // Bottom pipe shading
+            ctx.fillStyle = COLORS.pipeDark;
+            ctx.fillRect(pipe.x, bottomY, 6, bottomHeight);
+            ctx.fillStyle = COLORS.pipeLight;
+            ctx.fillRect(pipe.x + CONFIG.PIPE_WIDTH - 8, bottomY, 4, bottomHeight);
+            
+            // Bottom pipe highlight
+            ctx.fillStyle = COLORS.pipeHighlight;
+            ctx.fillRect(pipe.x + 10, bottomY, 3, bottomHeight);
+
+            // Bottom pipe cap
+            ctx.fillStyle = COLORS.pipeCap;
+            ctx.fillRect(pipe.x - capOverhang, bottomY, CONFIG.PIPE_WIDTH + capOverhang * 2, capHeight);
+            ctx.fillStyle = COLORS.pipeLight;
+            ctx.fillRect(pipe.x - capOverhang, bottomY, CONFIG.PIPE_WIDTH + capOverhang * 2, 4);
+            ctx.fillStyle = COLORS.pipeDark;
+            ctx.fillRect(pipe.x - capOverhang, bottomY + capHeight - 4, CONFIG.PIPE_WIDTH + capOverhang * 2, 4);
+        }
+
+        function drawGhost() {
+            const size = CONFIG.GHOST_SIZE;
+            const x = ghost.x;
+            const y = ghost.y;
+            
+            // Ghost bob animation
+            const bob = Math.sin(ghost.frameTimer * 0.08) * 3;
+            const drawY = y + bob;
+
+            ctx.save();
+            ctx.translate(x, drawY);
+            
+            // Slight rotation based on velocity
+            const targetRotation = Math.min(Math.max(ghost.velocity * 3, -25), 45);
+            ghost.rotation += (targetRotation - ghost.rotation) * 0.1;
+            ctx.rotate(ghost.rotation * Math.PI / 180);
+
+            // Ghost body (rounded top, wavy bottom)
+            ctx.fillStyle = COLORS.ghost;
+            ctx.beginPath();
+            ctx.arc(0, -size * 0.2, size * 0.7, Math.PI, 0);
+            ctx.lineTo(size * 0.7, size * 0.4);
+            
+            // Wavy bottom
+            const waveOffset = ghost.frameTimer * 0.15;
+            for (let i = 0; i <= 6; i++) {
+                const wx = size * 0.7 - (i * size * 0.233);
+                const wy = size * 0.4 + Math.sin(waveOffset + i * 1.2) * 4 + 4;
+                ctx.lineTo(wx, wy);
+            }
+            ctx.closePath();
+            ctx.fill();
+
+            // Ghost shadow/depth
+            ctx.fillStyle = COLORS.ghostDark;
+            ctx.beginPath();
+            ctx.arc(0, -size * 0.2, size * 0.7, 0, Math.PI * 0.3);
+            ctx.lineTo(size * 0.5, size * 0.3);
+            ctx.lineTo(size * 0.7, size * 0.4);
+            const waveOffset2 = ghost.frameTimer * 0.15;
+            for (let i = 0; i <= 3; i++) {
+                const wx = size * 0.7 - (i * size * 0.233);
+                const wy = size * 0.4 + Math.sin(waveOffset2 + i * 1.2) * 4 + 4;
+                ctx.lineTo(wx, wy);
+            }
+            ctx.closePath();
+            ctx.fill();
+
+            // Eyes
+            ctx.fillStyle = '#ffffff';
+            ctx.beginPath();
+            ctx.ellipse(-size * 0.22, -size * 0.25, size * 0.15, size * 0.18, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.ellipse(size * 0.18, -size * 0.25, size * 0.15, size * 0.18, 0, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Pupils
+            ctx.fillStyle = COLORS.ghostEye;
+            ctx.beginPath();
+            ctx.arc(-size * 0.2, -size * 0.22, size * 0.08, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.arc(size * 0.2, -size * 0.22, size * 0.08, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Blush
+            ctx.fillStyle = COLORS.ghostBlush;
+            ctx.globalAlpha = 0.4;
+            ctx.beginPath();
+            ctx.ellipse(-size * 0.35, -size * 0.05, size * 0.08, size * 0.05, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.beginPath();
+            ctx.ellipse(size * 0.35, -size * 0.05, size * 0.08, size * 0.05, 0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.globalAlpha = 1;
+
+            // Cute mouth
+            ctx.strokeStyle = COLORS.ghostEye;
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.arc(0, -size * 0.05, size * 0.08, 0.1 * Math.PI, 0.9 * Math.PI);
+            ctx.stroke();
+
+            ctx.restore();
+
+            // Ghost glow effect
+            ctx.save();
+            ctx.globalAlpha = 0.15 + Math.sin(ghost.frameTimer * 0.05) * 0.05;
+            ctx.fillStyle = '#aaaaff';
+            ctx.beginPath();
+            ctx.arc(x, drawY - size * 0.1, size * 1.1, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+        }
+
+        function drawParticles() {
+            particles.forEach((p, i) => {
+                p.x += p.vx;
+                p.y += p.vy;
+                p.life -= 0.02;
+                if (p.life <= 0) {
+                    particles.splice(i, 1);
+                    return;
+                }
+                ctx.fillStyle = `rgba(${p.color}, ${p.life})`;
+                ctx.fillRect(Math.floor(p.x), Math.floor(p.y), p.size, p.size);
+            });
+        }
+
+        function drawStartScreen() {
+            // Title
+            ctx.fillStyle = '#ffffff';
+            ctx.font = 'bold 36px "Courier New", monospace';
+            ctx.textAlign = 'center';
+            ctx.shadowColor = '#6666ff';
+            ctx.shadowBlur = 10;
+            ctx.fillText('FLAPPY KIRO', CONFIG.WIDTH / 2, 150);
+            ctx.shadowBlur = 0;
+
+            // Subtitle
+            ctx.fillStyle = '#aaaacc';
+            ctx.font = '14px "Courier New", monospace';
+            ctx.fillText('Guide the ghost through the pipes!', CONFIG.WIDTH / 2, 190);
+
+            // Instructions
+            ctx.fillStyle = '#88aaff';
+            ctx.font = '16px "Courier New", monospace';
+            const pulse = 0.6 + Math.sin(Date.now() * 0.004) * 0.4;
+            ctx.globalAlpha = pulse;
+            ctx.fillText('CLICK or SPACE to start', CONFIG.WIDTH / 2, CONFIG.HEIGHT - 150);
+            ctx.globalAlpha = 1;
+
+            // High score
+            if (highScore > 0) {
+                ctx.fillStyle = '#ffcc44';
+                ctx.font = '14px "Courier New", monospace';
+                ctx.fillText(`Best: ${highScore}`, CONFIG.WIDTH / 2, CONFIG.HEIGHT - 120);
+            }
+        }
+
+        function drawGameOver() {
+            // Overlay
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.6)';
+            ctx.fillRect(0, 0, CONFIG.WIDTH, CONFIG.HEIGHT);
+
+            // Game Over text
+            ctx.fillStyle = '#ff4444';
+            ctx.font = 'bold 32px "Courier New", monospace';
+            ctx.textAlign = 'center';
+            ctx.shadowColor = '#ff0000';
+            ctx.shadowBlur = 8;
+            ctx.fillText('GAME OVER', CONFIG.WIDTH / 2, CONFIG.HEIGHT / 2 - 50);
+            ctx.shadowBlur = 0;
+
+            // Score
+            ctx.fillStyle = '#ffffff';
+            ctx.font = '24px "Courier New", monospace';
+            ctx.fillText(`Score: ${score}`, CONFIG.WIDTH / 2, CONFIG.HEIGHT / 2);
+
+            // High score
+            ctx.fillStyle = '#ffcc44';
+            ctx.font = '18px "Courier New", monospace';
+            ctx.fillText(`Best: ${highScore}`, CONFIG.WIDTH / 2, CONFIG.HEIGHT / 2 + 35);
+
+            // Restart instruction
+            ctx.fillStyle = '#88aaff';
+            ctx.font = '14px "Courier New", monospace';
+            const pulse = 0.6 + Math.sin(Date.now() * 0.004) * 0.4;
+            ctx.globalAlpha = pulse;
+            ctx.fillText('CLICK or SPACE to restart', CONFIG.WIDTH / 2, CONFIG.HEIGHT / 2 + 80);
+            ctx.globalAlpha = 1;
+        }
+
+        // ===== GAME LOGIC =====
+
+        function createPipe() {
+            const minTop = 80;
+            const maxTop = CONFIG.HEIGHT - CONFIG.GROUND_HEIGHT - CONFIG.PIPE_GAP - 80;
+            const topHeight = Math.random() * (maxTop - minTop) + minTop;
+            
+            pipes.push({
+                x: CONFIG.WIDTH + 20,
+                topHeight: topHeight,
+                scored: false,
+            });
+        }
+
+        function spawnParticles(x, y, color, count) {
+            for (let i = 0; i < count; i++) {
+                particles.push({
+                    x: x,
+                    y: y,
+                    vx: (Math.random() - 0.5) * 4,
+                    vy: (Math.random() - 0.5) * 4,
+                    size: Math.random() * 4 + 2,
+                    life: 1,
+                    color: color,
+                });
+            }
+        }
+
+        function jump() {
+            if (gameState === 'start') {
+                gameState = 'playing';
+                ghost.velocity = CONFIG.JUMP_FORCE;
+                spawnParticles(ghost.x, ghost.y, '200, 200, 255', 5);
+                return;
+            }
+            if (gameState === 'gameover') {
+                resetGame();
+                return;
+            }
+            if (gameState === 'playing') {
+                ghost.velocity = CONFIG.JUMP_FORCE;
+                spawnParticles(ghost.x, ghost.y + 15, '200, 200, 255', 3);
+            }
+        }
+
+        function resetGame() {
+            ghost = {
+                x: CONFIG.GHOST_X,
+                y: CONFIG.HEIGHT / 2,
+                velocity: 0,
+                rotation: 0,
+                frame: 0,
+                frameTimer: 0,
+            };
+            pipes = [];
+            score = 0;
+            pipeTimer = 0;
+            particles = [];
+            scoreDisplay.textContent = '0';
+            gameState = 'start';
+        }
+
+        function checkCollision() {
+            const ghostRadius = CONFIG.GHOST_SIZE * 0.5;
+            const gx = ghost.x;
+            const gy = ghost.y;
+
+            // Ground/ceiling collision
+            if (gy + ghostRadius > CONFIG.HEIGHT - CONFIG.GROUND_HEIGHT || gy - ghostRadius < 0) {
+                return true;
+            }
+
+            // Pipe collision
+            for (let pipe of pipes) {
+                const pipeLeft = pipe.x;
+                const pipeRight = pipe.x + CONFIG.PIPE_WIDTH;
+
+                if (gx + ghostRadius > pipeLeft && gx - ghostRadius < pipeRight) {
+                    // Top pipe
+                    if (gy - ghostRadius < pipe.topHeight) {
+                        return true;
+                    }
+                    // Bottom pipe
+                    if (gy + ghostRadius > pipe.topHeight + CONFIG.PIPE_GAP) {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        function update() {
+            ghost.frameTimer++;
+
+            if (gameState !== 'playing') return;
+
+            // Ghost physics
+            ghost.velocity += CONFIG.GRAVITY;
+            ghost.y += ghost.velocity;
+
+            // Ground scrolling
+            groundOffset -= CONFIG.PIPE_SPEED;
+
+            // Pipe generation
+            pipeTimer++;
+            if (pipeTimer >= CONFIG.PIPE_SPACING / CONFIG.PIPE_SPEED) {
+                createPipe();
+                pipeTimer = 0;
+            }
+
+            // Move pipes
+            pipes.forEach(pipe => {
+                pipe.x -= CONFIG.PIPE_SPEED;
+
+                // Score
+                if (!pipe.scored && pipe.x + CONFIG.PIPE_WIDTH < ghost.x) {
+                    pipe.scored = true;
+                    score++;
+                    scoreDisplay.textContent = score;
+                    spawnParticles(ghost.x, ghost.y, '255, 255, 100', 8);
+                }
+            });
+
+            // Remove off-screen pipes
+            pipes = pipes.filter(pipe => pipe.x > -CONFIG.PIPE_WIDTH - 20);
+
+            // Collision detection
+            if (checkCollision()) {
+                gameState = 'gameover';
+                spawnParticles(ghost.x, ghost.y, '255, 100, 100', 15);
+                if (score > highScore) {
+                    highScore = score;
+                    localStorage.setItem('flappyKiroHighScore', highScore);
+                }
+            }
+        }
+
+        function draw() {
+            ctx.clearRect(0, 0, CONFIG.WIDTH, CONFIG.HEIGHT);
+
+            drawBackground();
+            
+            // Draw pipes
+            pipes.forEach(drawPipe);
+
+            drawGround();
+            drawParticles();
+            drawGhost();
+
+            if (gameState === 'start') {
+                drawStartScreen();
+            } else if (gameState === 'gameover') {
+                drawGameOver();
+            }
+        }
+
+        // ===== GAME LOOP =====
+        function gameLoop() {
+            update();
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+
+        // ===== INPUT HANDLING =====
+        document.addEventListener('keydown', (e) => {
+            if (e.code === 'Space' || e.code === 'ArrowUp') {
+                e.preventDefault();
+                jump();
+            }
+        });
+
+        canvas.addEventListener('click', (e) => {
+            e.preventDefault();
+            jump();
+        });
+
+        canvas.addEventListener('touchstart', (e) => {
+            e.preventDefault();
+            jump();
+        });
+
+        // ===== START =====
+        initStars();
+        gameLoop();
+    </script>
+</body>
+</html>
